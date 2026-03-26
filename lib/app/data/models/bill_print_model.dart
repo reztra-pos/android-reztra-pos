@@ -12,12 +12,14 @@ String billPrintModelToJson(BillPrintModel data) => json.encode(data.toJson());
 class BillPrintModel {
   String? printerServerUrl;
   SaleInfo? saleInfo;
+  String? rawSaleInfo;
   String? printType;
   PrintDetails? printDetails;
 
   BillPrintModel({
     this.printerServerUrl,
     this.saleInfo,
+    this.rawSaleInfo,
     this.printType,
     this.printDetails,
   });
@@ -27,6 +29,7 @@ class BillPrintModel {
     saleInfo: json["sale_info"] == null
         ? null
         : SaleInfo.fromJson(json["sale_info"]),
+    rawSaleInfo: (json["print_bytes"] is String) ? json["print_bytes"] : null,
     printType: json["print_type"],
     printDetails: json["print_details"] == null
         ? null
@@ -36,6 +39,7 @@ class BillPrintModel {
   Map<String, dynamic> toJson() => {
     "printer_server_url": printerServerUrl,
     "sale_info": saleInfo?.toJson(),
+    "print_bytes": rawSaleInfo,
     "print_type": printType,
     "print_details": printDetails?.toJson(),
   };

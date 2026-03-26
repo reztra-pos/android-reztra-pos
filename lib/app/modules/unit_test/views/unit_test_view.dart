@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:get/get.dart';
@@ -80,22 +81,36 @@ class UnitTestView extends GetView<UnitTestController> {
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
             ),
             const SizedBox(height: 16),
-            // Obx(
-            //   () => ElevatedButton.icon(
-            //     onPressed: controller.isConnected.value
-            //         ? controller.printDemoReceipt
-            //         : null,
-            //     icon: const Icon(Icons.print),
-            //     label: const Text('Print Demo Receipt (Arabic)'),
-            //     style: ElevatedButton.styleFrom(
-            //       padding: const EdgeInsets.symmetric(vertical: 16),
-            //     ),
-            //   ),
-            // ),
-            // const SizedBox(height: 12),
-            Obx(
-              () => ElevatedButton.icon(
-                onPressed: controller.isConnected.value
+            TextField(
+              decoration: const InputDecoration(
+                labelText: 'Demo Bytes (Base64)',
+                border: OutlineInputBorder(),
+                hintText: 'Paste base64 ESC/POS print string here',
+              ),
+              controller: controller.demoBytesController,
+              maxLines: 4,
+            ),
+            const SizedBox(height: 12),
+            Obx(() {
+              final isConnected = controller.isConnected.value;
+              return ElevatedButton.icon(
+                onPressed: (kDebugMode || isConnected)
+                    ? controller.printDemoBytes
+                    : null,
+                icon: const Icon(Icons.data_object),
+                label: const Text('Print Demo Bytes (Base64)'),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  backgroundColor: Colors.purple,
+                  foregroundColor: Colors.white,
+                ),
+              );
+            }),
+            const SizedBox(height: 12),
+            Obx(() {
+              final isConnected = controller.isConnected.value;
+              return ElevatedButton.icon(
+                onPressed: (kDebugMode || isConnected)
                     ? controller.printArabicTest
                     : null,
                 icon: const Icon(Icons.translate),
@@ -105,12 +120,13 @@ class UnitTestView extends GetView<UnitTestController> {
                   backgroundColor: Colors.orange,
                   foregroundColor: Colors.white,
                 ),
-              ),
-            ),
+              );
+            }),
             const SizedBox(height: 12),
-            Obx(
-              () => ElevatedButton.icon(
-                onPressed: controller.isConnected.value
+            Obx(() {
+              final isConnected = controller.isConnected.value;
+              return ElevatedButton.icon(
+                onPressed: (kDebugMode || isConnected)
                     ? controller.printMixedReceipt
                     : null,
                 icon: const Icon(Icons.receipt_long),
@@ -120,8 +136,8 @@ class UnitTestView extends GetView<UnitTestController> {
                   backgroundColor: Colors.blue.shade700,
                   foregroundColor: Colors.white,
                 ),
-              ),
-            ),
+              );
+            }),
           ],
         ),
       ),

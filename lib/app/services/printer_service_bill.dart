@@ -25,16 +25,20 @@ extension PrinterServiceBill on PrinterService {
 
     double y = _padding;
 
+    final logoUrl = saleInfo.invoiceLogo;
+
+    final results = await Future.wait([
+      if (logoUrl != null && logoUrl.isNotEmpty)
+        resolveLogoImage(logoUrl)
+      else
+        Future.value(null),
+    ]);
+
+    final logoImg = results[0];
+
     // Logo
-    if (logo != null ||
-        (saleInfo.invoiceLogo != null && saleInfo.invoiceLogo!.isNotEmpty)) {
-      y += await _drawNetworkImage(
-        canvas,
-        saleInfo.invoiceLogo ?? '',
-        y,
-        targetWidth: 280,
-        image: logo,
-      );
+    if (logoImg != null) {
+      y += _drawImage(canvas, y, image: logoImg);
     }
 
     // Firm names
@@ -269,5 +273,83 @@ extension PrinterServiceBill on PrinterService {
 
     y += _padding;
     return _finalize(recorder, y);
+  }
+
+  Future<void> printBillBytesRaw(BillPrintModel billPrintModel) async {
+    final ip = billPrintModel.printDetails?.printerIpAddress;
+    if (ip == null || !isConnected(ip)) {
+      throw Exception('Printer $ip not connected');
+    }
+    final base64Bytes = billPrintModel.rawSaleInfo;
+    if (base64Bytes == null || base64Bytes.isEmpty) {
+      throw Exception('No raw bytes provided in saleInfo');
+    }
+
+    try {
+      String normalized = base64Bytes.trim();
+
+      // Remove JSON escaped slashes
+      normalized = normalized.replaceAll(r'\/', '/');
+
+      // Remove possible data URI prefix
+      if (normalized.startsWith('data:')) {
+        normalized = normalized.substring(normalized.indexOf(',') + 1);
+      }
+
+      // Remove whitespace / newlines
+      normalized = normalized.replaceAll(RegExp(r'\s+'), '');
+
+      // Fix missing base64 padding
+      while (normalized.length % 4 != 0) {
+        normalized += '=';
+      }
+
+      final bytes = base64Decode(normalized);
+
+      _sockets[ip]!.add(bytes);
+      await _sockets[ip]!.flush();
+    } catch (e) {
+      throw Exception('Failed to decode or print demo bytes: $e');
+    }
+  }
+
+  Future<void> printUniversalBytesRaw(
+    UniversalPrintModel universalPrintModel,
+  ) async {
+    final ip = universalPrintModel.printDetails?.printerIpAddress;
+    if (ip == null || !isConnected(ip)) {
+      throw Exception('Printer $ip not connected');
+    }
+    final base64Bytes = universalPrintModel.rawPrintData;
+    if (base64Bytes == null || base64Bytes.isEmpty) {
+      throw Exception('No raw bytes provided in saleInfo');
+    }
+
+    try {
+      String normalized = base64Bytes.trim();
+
+      // Remove JSON escaped slashes
+      normalized = normalized.replaceAll(r'\/', '/');
+
+      // Remove possible data URI prefix
+      if (normalized.startsWith('data:')) {
+        normalized = normalized.substring(normalized.indexOf(',') + 1);
+      }
+
+      // Remove whitespace / newlines
+      normalized = normalized.replaceAll(RegExp(r'\s+'), '');
+
+      // Fix missing base64 padding
+      while (normalized.length % 4 != 0) {
+        normalized += '=';
+      }
+
+      final bytes = base64Decode(normalized);
+
+      _sockets[ip]!.add(bytes);
+      await _sockets[ip]!.flush();
+    } catch (e) {
+      throw Exception('Failed to decode or print demo bytes: $e');
+    }
   }
 }

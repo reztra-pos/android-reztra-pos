@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:pos_web_view/app/routes/app_pages.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../controllers/web_viewer_controller.dart';
 
 class WebViewerView extends GetView<WebViewerController> {
-  const WebViewerView({super.key});
+  WebViewerView({super.key});
+
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      key: _scaffoldKey,
       body: Stack(
         children: [
           SafeArea(
@@ -31,6 +35,15 @@ class WebViewerView extends GetView<WebViewerController> {
                 child: Stack(
                   children: [
                     WebViewWidget(controller: controller.webViewController!),
+                    // Raw Pointer Listener for 2-finger swipe
+                    Listener(
+                      behavior: HitTestBehavior.translucent,
+                      onPointerDown: controller.onPointerDown,
+                      onPointerMove: controller.onPointerMove,
+                      onPointerUp: controller.onPointerUp,
+                      onPointerCancel: controller.onPointerUp,
+                      child: const SizedBox.expand(),
+                    ),
                     Obx(() {
                       if (controller.loadingProgress.value < 1.0) {
                         return LinearProgressIndicator(
@@ -41,21 +54,30 @@ class WebViewerView extends GetView<WebViewerController> {
                       }
                       return const SizedBox.shrink();
                     }),
+                    // Floating Action Button that appears for 5 seconds
+                    Obx(() {
+                      return AnimatedPositioned(
+                        duration: const Duration(milliseconds: 300),
+                        curve: Curves.easeInOut,
+                        bottom: 32,
+                        right: controller.showSettingsFab.value ? 24 : -80,
+                        child: FloatingActionButton(
+                          backgroundColor: const Color(0xFF8B5CF6),
+                          elevation: 4,
+                          onPressed: () {
+                            Get.toNamed(Routes.password);
+                          },
+                          child: const Icon(
+                            Icons.settings,
+                            color: Colors.white,
+                          ),
+                        ),
+                      );
+                    }),
                   ],
                 ),
               );
             }),
-          ),
-          // Hidden tap area (top right)
-          Positioned(
-            top: 0,
-            right: 0,
-            width: 100,
-            height: 100,
-            child: GestureDetector(
-              onTap: controller.onHiddenAreaTapped,
-              child: Container(color: Colors.transparent),
-            ),
           ),
         ],
       ),

@@ -10,14 +10,14 @@ class UrlSetupController extends GetxController {
 
   Future<void> saveUrlAndProceed() async {
     if (formKey.currentState!.validate()) {
-      final url = urlController.text.trim();
+      String url = urlController.text.trim();
 
-      // Basic URL validation
-      final validUrl = url.startsWith('http://') || url.startsWith('https://')
-          ? url
-          : 'https://$url';
+      // Ensure protocol
+      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        url = 'https://$url';
+      }
 
-      await storageService.saveUrl(validUrl);
+      await storageService.saveUrl(url);
       Get.offAllNamed(Routes.webViewer);
     }
   }

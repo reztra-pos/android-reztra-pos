@@ -1,4 +1,4 @@
-package com.example.pos_web_view
+package com.signsolsa.reztra
 
 import io.flutter.embedding.android.FlutterActivity
 

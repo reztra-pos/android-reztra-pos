@@ -13,12 +13,14 @@ String invoicePrintModelToJson(InvoicePrintModel data) =>
 class InvoicePrintModel {
   String? printerServerUrl;
   SaleInfo? saleInfo;
+  String? rawSaleInfo;
   String? printType;
   PrintDetails? printDetails;
 
   InvoicePrintModel({
     this.printerServerUrl,
     this.saleInfo,
+    this.rawSaleInfo,
     this.printType,
     this.printDetails,
   });
@@ -26,9 +28,12 @@ class InvoicePrintModel {
   factory InvoicePrintModel.fromJson(Map<String, dynamic> json) =>
       InvoicePrintModel(
         printerServerUrl: json["printer_server_url"],
-        saleInfo: json["sale_info"] == null
-            ? null
-            : SaleInfo.fromJson(json["sale_info"]),
+        saleInfo: (json["sale_info"] is Map)
+            ? SaleInfo.fromJson(json["sale_info"])
+            : null,
+        rawSaleInfo: (json["print_bytes"] is String)
+            ? json["print_bytes"]
+            : null,
         printType: json["print_type"],
         printDetails: json["print_details"] == null
             ? null
@@ -37,7 +42,7 @@ class InvoicePrintModel {
 
   Map<String, dynamic> toJson() => {
     "printer_server_url": printerServerUrl,
-    "sale_info": saleInfo?.toJson(),
+    "sale_info": rawSaleInfo ?? saleInfo?.toJson(),
     "print_type": printType,
     "print_details": printDetails?.toJson(),
   };

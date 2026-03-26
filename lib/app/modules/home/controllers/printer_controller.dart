@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:pos_web_view/app/data/models/bill_print_model.dart';
 import 'package:pos_web_view/app/data/models/invoice_print_model.dart';
 import 'package:pos_web_view/app/data/models/kot_print_model.dart';
+import 'package:pos_web_view/app/data/models/universal_print_model.dart';
 import '../../../services/printer_service.dart';
 
 class PrinterController extends GetxController {
@@ -42,11 +43,9 @@ class PrinterController extends GetxController {
       await printerService.connect(ipAddress.value, portNum);
       isConnected.value = true;
       statusMessage.value = 'Connected to ${ipAddress.value}';
-      Get.snackbar('Success', 'Connected to printer');
     } catch (e) {
       isConnected.value = false;
       statusMessage.value = 'Error: $e';
-      Get.snackbar('Error', 'Failed to connect: $e');
     }
   }
 
@@ -118,7 +117,6 @@ class PrinterController extends GetxController {
 
   Future<void> _executePrintKot(KotPrintModel kotPrintModel) async {
     if (kotPrintModel.kitchens == null || kotPrintModel.kitchens!.isEmpty) {
-      Get.snackbar('Alert', 'No kitchens to print for this KOT.');
       return;
     }
 
@@ -127,14 +125,18 @@ class PrinterController extends GetxController {
 
       if (kitchen.printerInfo?.ipAddress != null &&
           kitchen.printerInfo?.port != null) {
+        final stopwatch = Stopwatch()..start();
         // ── Debug: render PNG and show preview dialog ──
         if (kDebugMode) {
           try {
             final png = await printerService.buildKotPreview(kotPrintModel, i);
             _showReceiptPreview(png, 'KOT — ${kitchen.kitchenName ?? ''}');
           } catch (e) {
-            Get.snackbar('Preview Error', '$e');
+            debugPrint('Preview Error: $e');
           }
+          debugPrint(
+            'KOT Preview Time (${kitchen.kitchenName}): ${stopwatch.elapsedMilliseconds / 1000}s',
+          );
           continue; // skip actual print for every kitchen in debug
         }
 
@@ -144,10 +146,6 @@ class PrinterController extends GetxController {
 
         final connected = await _connectIfNeeded(kitchenIp, kitchenPort);
         if (!connected) {
-          Get.snackbar(
-            'Error',
-            'Skipped kitchen ${kitchen.kitchenName}: Could not connect to printer at $kitchenIp:$kitchenPort',
-          );
           continue;
         }
 
@@ -157,18 +155,15 @@ class PrinterController extends GetxController {
           statusMessage.value =
               'KOT print command sent for ${kitchen.kitchenName}';
           await Future.delayed(const Duration(milliseconds: 500));
-          Get.snackbar('Success', 'KOT print sent for ${kitchen.kitchenName}');
+          debugPrint(
+            'KOT Print Time (${kitchen.kitchenName}): ${stopwatch.elapsedMilliseconds / 1000}s',
+          );
         } catch (e) {
           statusMessage.value =
               'KOT Print Error for ${kitchen.kitchenName}: $e';
-          Get.snackbar(
-            'Error',
-            'Failed to print KOT for ${kitchen.kitchenName}: $e',
-          );
         }
       } else {
-        Get.snackbar(
-          'Warning',
+        debugPrint(
           'Kitchen ${kitchen.kitchenName} has missing printer info and was skipped.',
         );
       }
@@ -182,16 +177,20 @@ class PrinterController extends GetxController {
   }
 
   Future<void> _executePrintInvoice(InvoicePrintModel invoicePrintModel) async {
+    final stopwatch = Stopwatch()..start();
     // ── Debug: render PNG and show preview dialog ──
-    if (kDebugMode) {
-      try {
-        final png = await printerService.buildInvoicePreview(invoicePrintModel);
-        _showReceiptPreview(png, 'Invoice');
-      } catch (e) {
-        Get.snackbar('Preview Error', '$e');
-      }
-      return;
-    }
+    // if (kDebugMode) {
+    //   try {
+    //     final png = await printerService.buildInvoicePreview(invoicePrintModel);
+    //     _showReceiptPreview(png, 'Invoice');
+    //   } catch (e) {
+    //     Get.snackbar('Preview Error', '$e');
+    //   }
+    //   debugPrint(
+    //     'Invoice Preview Time: ${stopwatch.elapsedMilliseconds / 1000}s',
+    //   );
+    //   return;
+    // }
 
     // ── Release: connect and print ──
     final ip = invoicePrintModel.printDetails!.printerIpAddress!;
@@ -199,24 +198,25 @@ class PrinterController extends GetxController {
 
     final connected = await _connectIfNeeded(ip, portStr);
     if (!connected) {
-      Get.snackbar('Error', 'Could not connect to printer at $ip:$portStr');
       return;
     }
 
     // Prewarm logo cache in background while we set up ESC/POS — fire-and-forget
-    final logoUrl = invoicePrintModel.saleInfo?.invoiceLogo;
-    if (logoUrl != null && logoUrl.isNotEmpty) {
-      unawaited(printerService.prewarmLogoCache(logoUrl));
-    }
+    // final logoUrl = invoicePrintModel.saleInfo?.invoiceLogo;
+    // if (logoUrl != null && logoUrl.isNotEmpty) {
+    //   unawaited(printerService.prewarmLogoCache(logoUrl));
+    // }
 
     try {
       statusMessage.value = 'Printing invoice...';
-      await printerService.printInvoiceRaw(invoicePrintModel);
+      // await printerService.printInvoiceRaw(invoicePrintModel);
+      await printerService.printInvoiceBytesRaw(invoicePrintModel);
       statusMessage.value = 'Invoice print command sent';
-      Get.snackbar('Success', 'Invoice print sent successfully');
+      debugPrint(
+        'Invoice Print Time: ${stopwatch.elapsedMilliseconds / 1000}s',
+      );
     } catch (e) {
       statusMessage.value = 'Invoice Print Error: $e';
-      Get.snackbar('Error', 'Failed to print invoice: $e');
     }
   }
 
@@ -227,14 +227,16 @@ class PrinterController extends GetxController {
   }
 
   Future<void> _executePrintBill(BillPrintModel billPrintModel) async {
+    final stopwatch = Stopwatch()..start();
     // ── Debug: render PNG and show preview dialog ──
     if (kDebugMode) {
       try {
         final png = await printerService.buildBillPreview(billPrintModel);
         _showReceiptPreview(png, 'Bill');
       } catch (e) {
-        Get.snackbar('Preview Error', '$e');
+        debugPrint('Preview Error: $e');
       }
+      debugPrint('Bill Preview Time: ${stopwatch.elapsedMilliseconds / 1000}s');
       return;
     }
 
@@ -244,24 +246,67 @@ class PrinterController extends GetxController {
 
     final connected = await _connectIfNeeded(ip, portStr);
     if (!connected) {
-      Get.snackbar('Error', 'Could not connect to printer at $ip:$portStr');
       return;
     }
 
     // Prewarm logo cache in background while we set up ESC/POS — fire-and-forget
-    final logoUrl = billPrintModel.saleInfo?.invoiceLogo;
-    if (logoUrl != null && logoUrl.isNotEmpty) {
-      unawaited(printerService.prewarmLogoCache(logoUrl));
-    }
+    // final logoUrl = billPrintModel.saleInfo?.invoiceLogo;
+    // if (logoUrl != null && logoUrl.isNotEmpty) {
+    //   unawaited(printerService.prewarmLogoCache(logoUrl));
+    // }
 
     try {
       statusMessage.value = 'Printing bill...';
-      await printerService.printBillRaw(billPrintModel);
+      // await printerService.printBillRaw(billPrintModel);
+      await printerService.printBillBytesRaw(billPrintModel);
       statusMessage.value = 'Bill print command sent';
-      Get.snackbar('Success', 'Bill print sent successfully');
+      debugPrint('Bill Print Time: ${stopwatch.elapsedMilliseconds / 1000}s');
     } catch (e) {
       statusMessage.value = 'Bill Print Error: $e';
-      Get.snackbar('Error', 'Failed to print bill: $e');
+    }
+  }
+
+  /// ─── Universal ──────────────────────────────────────────────────────────────
+
+  void printUniversal(UniversalPrintModel universalPrintModel) async {
+    await _executePrintUniversal(universalPrintModel);
+  }
+
+  Future<void> _executePrintUniversal(
+    UniversalPrintModel universalPrintModel,
+  ) async {
+    // ── Debug: render PNG and show preview dialog ──
+    // if (kDebugMode) {
+    //   try {
+
+    //   } catch (e) {
+    //     debugPrint('Preview Error: $e');
+    //   }
+    //   return;
+    // }
+
+    // ── Release: connect and print ──
+    final ip = universalPrintModel.printDetails!.printerIpAddress!;
+    final portStr = universalPrintModel.printDetails!.printerPort!;
+
+    final connected = await _connectIfNeeded(ip, portStr);
+    if (!connected) {
+      return;
+    }
+
+    // Prewarm logo cache in background while we set up ESC/POS — fire-and-forget
+    // final logoUrl = billPrintModel.saleInfo?.invoiceLogo;
+    // if (logoUrl != null && logoUrl.isNotEmpty) {
+    //   unawaited(printerService.prewarmLogoCache(logoUrl));
+    // }
+
+    try {
+      statusMessage.value = 'Printing ...';
+      // await printerService.printBillRaw(billPrintModel);
+      await printerService.printUniversalBytesRaw(universalPrintModel);
+      statusMessage.value = 'Print command sent';
+    } catch (e) {
+      statusMessage.value = 'Print Error: $e';
     }
   }
 }

@@ -43,7 +43,7 @@ class AppPages {
     ),
     GetPage(
       name: _Paths.webViewer,
-      page: () => const WebViewerView(),
+      page: () => WebViewerView(),
       binding: WebViewerBinding(),
     ),
     GetPage(

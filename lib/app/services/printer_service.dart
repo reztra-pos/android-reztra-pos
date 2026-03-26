@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:pos_web_view/app/data/models/bill_print_model.dart';
 import 'package:pos_web_view/app/data/models/invoice_print_model.dart';
+import 'package:pos_web_view/app/data/models/universal_print_model.dart';
 import '../data/models/kot_print_model.dart';
 
 part 'printer_service_kot.dart';
@@ -244,30 +245,7 @@ Future<Uint8List?> _fetchLogoBytes(_FetchLogoPayload payload) async {
 // In-memory cache: fileName -> decoded ui.Image (lives for the app session)
 final Map<String, ui.Image> _imageCache = {};
 
-Future<double> _drawNetworkImage(
-  ui.Canvas canvas,
-  String url,
-  double y, {
-  int targetWidth = 300,
-  ui.Image? image,
-}) async {
-  try {
-    if (image == null) return 0;
-    final dx = (_printerWidth - image.width) / 2;
-    canvas.drawImage(image, Offset(dx, y), Paint());
-    return image.height.toDouble() + 12;
-  } catch (_) {
-    return 0;
-  }
-}
-
-Future<double> _drawBase64Image(
-  ui.Canvas canvas,
-  String base64Str,
-  double y, {
-  int targetWidth = 200,
-  ui.Image? image,
-}) async {
+double _drawImage(ui.Canvas canvas, double y, {ui.Image? image}) {
   try {
     if (image == null) return 0;
     final dx = (_printerWidth - image.width) / 2;
@@ -292,8 +270,14 @@ class PrinterService {
   ui.Image? qrCode;
 
   final Map<String, Socket> _sockets = {};
+  CapabilityProfile? _cachedProfile;
 
   bool isConnected(String ip) => _sockets.containsKey(ip);
+
+  Future<CapabilityProfile> _getProfile() async {
+    _cachedProfile ??= await CapabilityProfile.load();
+    return _cachedProfile!;
+  }
 
   /// Resolves [url] to a decoded [ui.Image], using a two-level cache:
   ///  1. In-memory [_imageCache] – instant, zero I/O.
@@ -373,11 +357,13 @@ class PrinterService {
   Future<void> connect(String ip, int port) async {
     if (isConnected(ip)) return; // Already connected!
     try {
-      _sockets[ip] = await Socket.connect(
+      final socket = await Socket.connect(
         ip,
         port,
         timeout: const Duration(seconds: 5),
       );
+      socket.setOption(SocketOption.tcpNoDelay, true);
+      _sockets[ip] = socket;
     } catch (e) {
       throw Exception('Failed to connect to $ip: $e');
     }
@@ -399,7 +385,7 @@ class PrinterService {
 
   Future<void> printImage(String ip, Uint8List imageBytes) async {
     if (!isConnected(ip)) throw Exception('Printer $ip not connected');
-    final profile = await CapabilityProfile.load();
+    final profile = await _getProfile();
 
     // Process image in background isolate
     final bytes = await compute(
@@ -418,7 +404,7 @@ class PrinterService {
   }) async {
     if (!isConnected(ip)) throw Exception('Printer $ip not connected');
     final pngBytes = await buildCanvas();
-    final profile = await CapabilityProfile.load();
+    final profile = await _getProfile();
 
     // Process heavy image conversion to ESC/POS bytes in a background isolate
     final bytes = await compute(

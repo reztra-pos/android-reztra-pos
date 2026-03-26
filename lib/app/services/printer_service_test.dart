@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
@@ -129,11 +130,79 @@ class PrinterServiceTest {
     await _socket!.flush();
   }
 
+  Future<Uint8List> buildDemoBytesPreview(String base64Bytes) async {
+    // ESC/POS raw bytes can't directly be converted to an image.
+    // Usually demo bytes contains the exact ESC/POS command stream.
+
+    // Fallback if it's not simply an image stream
+    const double width = 576;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, width, 500),
+      Paint()..color = Colors.white,
+    );
+
+    final TextPainter tp = TextPainter(
+      text: const TextSpan(
+        text: 'RAW ESC/POS DATA\n(Cannot preview exact hardware commands)',
+        style: TextStyle(
+          color: Colors.black,
+          fontSize: 24,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: ui.TextDirection.ltr,
+    );
+    tp.layout(maxWidth: width - 40);
+    tp.paint(canvas, Offset((width - tp.width) / 2, 200));
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(width.toInt(), 500);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  }
+
+  Future<void> printDemoBytesRaw(String base64Bytes) async {
+    if (!isConnected) throw Exception('Printer not connected');
+
+    try {
+      String normalized = base64Bytes.trim();
+
+      // Remove JSON escaped slashes
+      normalized = normalized.replaceAll(r'\/', '/');
+
+      // Remove possible data URI prefix
+      if (normalized.startsWith('data:')) {
+        normalized = normalized.substring(normalized.indexOf(',') + 1);
+      }
+
+      // Remove whitespace / newlines
+      normalized = normalized.replaceAll(RegExp(r'\s+'), '');
+
+      // Fix missing base64 padding
+      while (normalized.length % 4 != 0) {
+        normalized += '=';
+      }
+
+      final bytes = base64Decode(normalized);
+
+      _socket!.add(bytes);
+      await _socket!.flush();
+    } catch (e) {
+      throw Exception('Failed to decode or print demo bytes: $e');
+    }
+  }
+
   // ─── Mixed Arabic+English Image Receipt ──────────────────────────────────
 
   /// Renders a full receipt as a bitmap and sends it as image data.
   /// Flutter's TextPainter handles Arabic shaping automatically —
   /// no arabic_reshaper package needed.
+  /// Debug-only: renders the mixed text receipt to a PNG without a printer.
+  Future<Uint8List> buildMixedImagePreview() => _generateReceiptImage();
+
   Future<void> printMixedImageReceipt() async {
     if (!isConnected) throw Exception('Printer not connected');
 
@@ -432,6 +501,72 @@ class PrinterServiceTest {
 
     _socket!.add(bytes);
     await _socket!.flush();
+  }
+
+  /// Debug-only: renders a visual approximation of the Arabic CodePage Test to PNG.
+  Future<Uint8List> buildArabicTestPreview() async {
+    const double width = 576;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, width, 1000),
+      Paint()..color = Colors.white,
+    );
+
+    double y = 40;
+
+    double drawText(String text, {double fs = 24, bool bold = false}) {
+      final p = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontSize: fs,
+            fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+            color: Colors.black,
+            fontFamily: 'monospace',
+          ),
+        ),
+        textDirection: ui.TextDirection.ltr,
+        textAlign: TextAlign.center,
+      )..layout(maxWidth: width - 40);
+      p.paint(canvas, Offset((width - p.width) / 2, y));
+      return p.height;
+    }
+
+    y += drawText('=== ARABIC CODEPAGE TEST ===', bold: true, fs: 28);
+    y += 40;
+
+    // Reverse because CP864 raw printing expects RTL characters reversed to LTR
+    y += drawText(
+      String.fromCharCodes('مرحبا'.runes.toList().reversed),
+      fs: 28,
+    );
+    y += 24;
+    y += drawText(
+      String.fromCharCodes('اختبار الطباعة'.runes.toList().reversed),
+      fs: 28,
+    );
+    y += 24;
+    y += drawText('1234567890', fs: 28);
+
+    y += 60;
+    canvas.drawLine(
+      Offset(20, y),
+      Offset(width - 20, y),
+      Paint()
+        ..color = Colors.black
+        ..strokeWidth = 2,
+    );
+    y += 20;
+
+    y += drawText('If you see Arabic above = CP864 OK');
+    y += 20;
+    y += drawText('If you see ??? = No Arabic support');
+
+    final picture = recorder.endRecording();
+    final img = await picture.toImage(width.toInt(), (y + 60).toInt());
+    final byteData = await img.toByteData(format: ui.ImageByteFormat.png);
+    return byteData!.buffer.asUint8List();
   }
 
   List<int> _arabicLine(String text) {

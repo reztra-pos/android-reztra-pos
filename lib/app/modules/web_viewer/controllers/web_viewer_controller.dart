@@ -10,8 +10,8 @@ import 'package:pos_web_view/app/modules/home/controllers/printer_controller.dar
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
+import 'package:pos_web_view/app/routes/app_pages.dart';
 import '../../../../app/services/storage_service.dart';
-import '../../../../app/routes/app_pages.dart';
 
 /// Top-level function required by [compute] — runs in a background isolate.
 /// Only does JSON decoding (no Flutter plugins / Get / UI access here).
@@ -23,15 +23,49 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
   final storageService = Get.find<StorageService>();
   WebViewController? webViewController;
 
-  final tapCount = 0.obs;
   final isInitialized = false.obs;
   final loadingProgress = 0.0.obs;
+  final showSettingsFab = false.obs;
+
+  // Pointer tracking for two-finger swipe
+  int _pointerCount = 0;
+  double _startX = 0.0;
+
+  void onPointerDown(PointerDownEvent event) {
+    _pointerCount++;
+    if (_pointerCount == 2) {
+      _startX = event.position.dx;
+    }
+  }
+
+  void onPointerMove(PointerMoveEvent event) {
+    if (_pointerCount == 2) {
+      // If swiping right-to-left
+      if (_startX - event.position.dx > 100) {
+        handleTwoFingerSwipe();
+        _startX = 0.0; // Reset to prevent multiple triggers in one swipe
+      }
+    }
+  }
+
+  void onPointerUp(PointerEvent event) {
+    _pointerCount--;
+    if (_pointerCount < 0) _pointerCount = 0;
+  }
 
   @override
   void onInit() {
     super.onInit();
     WidgetsBinding.instance.addObserver(this);
+    Get.put(PrinterController(), permanent: true);
     _initWebView();
+  }
+
+  void handleTwoFingerSwipe() {
+    showSettingsFab.value = true;
+    Future.delayed(const Duration(seconds: 5), () {
+      showSettingsFab.value = false;
+    });
   }
 
   @override
@@ -66,7 +100,7 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
 
       // Model construction + printing must happen on the main thread
       // because PrinterService uses socket I/O & GetX.
-      Get.lazyPut<PrinterController>(() => PrinterController());
+
       final printerController = Get.find<PrinterController>();
 
       final type = data['type'] as String?;
@@ -107,7 +141,49 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
   }
 
   Future<void> _initWebView() async {
-    final url = await storageService.getUrl();
+    String url = await storageService.getUrl();
+    final loginTimestamp = await storageService.getLoginTimestamp();
+    final defaultUrl = storageService.getDefaultUrl();
+
+    // 1. Check for expiration (7 days for production, 2 minutes for debug)
+    if (url == defaultUrl && loginTimestamp != null) {
+      final difference = DateTime.now().difference(loginTimestamp);
+      bool isExpired = false;
+
+      if (kDebugMode) {
+        // In debug mode, expire after 2 minutes
+        if (difference.inMinutes >= 2) {
+          isExpired = true;
+          log("DEBUG: Default URL Expired (2 minutes passed).");
+        }
+      } else {
+        // In production, expire after 7 days
+        if (difference.inDays >= 7) {
+          isExpired = true;
+          log("Default URL Expired (7 days passed).");
+        }
+      }
+
+      if (isExpired) {
+        await storageService.saveUrl(defaultUrl);
+
+        // Show support message
+        Get.snackbar(
+          "Access Expired",
+          "Trial Version Expired. Please contact support.",
+          snackPosition: SnackPosition.BOTTOM,
+          backgroundColor: Colors.orangeAccent,
+          colorText: Colors.white,
+          duration: const Duration(seconds: 5),
+        );
+
+        // Navigate to password screen
+        Future.delayed(const Duration(milliseconds: 500), () {
+          Get.offAllNamed(Routes.password);
+        });
+        return; // Stop initialization as we are navigating away
+      }
+    }
 
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -117,11 +193,32 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
           onProgress: (int progress) {
             loadingProgress.value = progress / 100.0;
           },
-          onPageStarted: (String url) {
+          onPageStarted: (String url) async {
             loadingProgress.value = 0.0;
+
+            final defaultUrl = storageService.getDefaultUrl();
+
+            // 2. Detect if redirected to login page (Logout/Session Expired)
+            if (url.toLowerCase().contains("reztra.signsolsa.com") &&
+                url.toLowerCase().contains("/authentication/login")) {
+              log(
+                "REZTRA: Logout/Login page detected. Resetting saved URL and timestamp.",
+              );
+              await storageService.saveUrl(defaultUrl);
+              await storageService.clearLoginTimestamp();
+            }
           },
           onPageFinished: (String url) async {
             loadingProgress.value = 1.0;
+
+            // 3. Update login timestamp when successfully on a POS success page (like outlets)
+            if (url.toLowerCase().contains("reztra.signsolsa.com") &&
+                url.toLowerCase().contains("/outlet/outlets")) {
+              log(
+                "REZTRA: Successful session activity detected at /Outlet/outlets. Updating 7-day timestamp.",
+              );
+              await storageService.saveLoginTimestamp(DateTime.now());
+            }
             try {
               await webViewController?.runJavaScript("""
                 window.onbeforeunload = null;
@@ -145,15 +242,15 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
             );
           },
         ),
-      )
-      ..addJavaScriptChannel(
-        'PrintChannel',
-        onMessageReceived: (JavaScriptMessage message) {
-          if (kDebugMode) log("Received from JS: ${message.message}");
-          // Fire-and-forget: isolate parse + main-thread dispatch
-          _handlePrintMessage(message.message);
-        },
       );
+    // ..addJavaScriptChannel(
+    //   'PrintChannel',
+    //   onMessageReceived: (JavaScriptMessage message) {
+    //     if (kDebugMode) log("Received from JS: ${message.message}");
+    //     // Fire-and-forget: isolate parse + main-thread dispatch
+    //     _handlePrintMessage(message.message);
+    //   },
+    // );
 
     // Hard reset / Clear cache before loading the URL
     await controller.clearCache();
@@ -161,6 +258,7 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
 
     if (controller.platform is AndroidWebViewController) {
       final androidController = controller.platform as AndroidWebViewController;
+      androidController.setMixedContentMode(MixedContentMode.alwaysAllow);
       androidController.setOnJavaScriptConfirmDialog((request) async {
         return true;
       });
@@ -177,20 +275,5 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
 
     webViewController = controller;
     isInitialized.value = true;
-  }
-
-  void onHiddenAreaTapped() {
-    tapCount.value++;
-    if (tapCount.value >= 7) {
-      tapCount.value = 0;
-      Get.toNamed(Routes.password);
-    }
-
-    // Reset tap count after 2 seconds of inactivity
-    Future.delayed(const Duration(seconds: 2), () {
-      if (tapCount.value > 0) {
-        tapCount.value = 0;
-      }
-    });
   }
 }

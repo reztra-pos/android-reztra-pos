@@ -38,11 +38,14 @@ class UrlSetupView extends GetView<UrlSetupController> {
                 ),
                 const SizedBox(height: 32),
                 TextFormField(
+                  onTapOutside: (event) {
+                    FocusScope.of(context).unfocus();
+                  },
                   controller: controller.urlController,
                   keyboardType: TextInputType.url,
                   decoration: InputDecoration(
                     labelText: 'POS URL',
-                    hintText: 'https://example.com/pos',
+                    hintText: 'example.com/pos',
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -52,8 +55,9 @@ class UrlSetupView extends GetView<UrlSetupController> {
                     if (value == null || value.trim().isEmpty) {
                       return 'Please enter a URL';
                     }
-                    if (!Uri.parse(value.trim()).isAbsolute &&
-                        !value.contains('.')) {
+                    final trimmedValue = value.trim();
+                    // Basic check to see if it's a valid host/url
+                    if (!trimmedValue.contains('.')) {
                       return 'Please enter a valid URL';
                     }
                     return null;
