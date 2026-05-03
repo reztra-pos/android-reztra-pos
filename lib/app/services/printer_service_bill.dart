@@ -1,9 +1,15 @@
 part of 'printer_service.dart';
 
 extension PrinterServiceBill on PrinterService {
-  Future<void> printBillRaw(BillPrintModel billPrintModel) async {
-    final ip = billPrintModel.printDetails?.printerIpAddress;
-    if (ip == null || !isConnected(ip)) {
+  Future<void> printBillRaw(
+    BillPrintModel billPrintModel, {
+    String? overrideIp,
+  }) async {
+    final ip = overrideIp ?? billPrintModel.printDetails?.printerIpAddress;
+    if (ip == null ||
+        (!PrinterService.isInbuilt(ip) &&
+            !PrinterService.isBluetooth(ip) &&
+            !isConnected(ip))) {
       throw Exception('Printer $ip not connected');
     }
     if (billPrintModel.saleInfo == null) return;
@@ -275,11 +281,19 @@ extension PrinterServiceBill on PrinterService {
     return _finalize(recorder, y);
   }
 
-  Future<void> printBillBytesRaw(BillPrintModel billPrintModel) async {
-    final ip = billPrintModel.printDetails?.printerIpAddress;
-    if (ip == null || !isConnected(ip)) {
+  Future<void> printBillBytesRaw(
+    BillPrintModel billPrintModel, {
+    String? overrideIp,
+  }) async {
+    final ip = overrideIp ?? billPrintModel.printDetails?.printerIpAddress;
+
+    if (ip == null ||
+        (!PrinterService.isInbuilt(ip) &&
+            !PrinterService.isBluetooth(ip) &&
+            !isConnected(ip))) {
       throw Exception('Printer $ip not connected');
     }
+
     final base64Bytes = billPrintModel.rawSaleInfo;
     if (base64Bytes == null || base64Bytes.isEmpty) {
       throw Exception('No raw bytes provided in saleInfo');
@@ -287,39 +301,48 @@ extension PrinterServiceBill on PrinterService {
 
     try {
       String normalized = base64Bytes.trim();
-
-      // Remove JSON escaped slashes
       normalized = normalized.replaceAll(r'\/', '/');
-
-      // Remove possible data URI prefix
       if (normalized.startsWith('data:')) {
         normalized = normalized.substring(normalized.indexOf(',') + 1);
       }
-
-      // Remove whitespace / newlines
       normalized = normalized.replaceAll(RegExp(r'\s+'), '');
-
-      // Fix missing base64 padding
       while (normalized.length % 4 != 0) {
         normalized += '=';
       }
 
       final bytes = base64Decode(normalized);
 
+      if (PrinterService.isInbuilt(ip)) {
+        await _sunmiPrinter.printRawBytes(Uint8List.fromList(bytes));
+        return;
+      }
+
+      if (PrinterService.isBluetooth(ip)) {
+        await _bluetoothPrinter.printRawBytes(Uint8List.fromList(bytes));
+        return;
+      }
+
       _sockets[ip]!.add(bytes);
       await _sockets[ip]!.flush();
     } catch (e) {
-      throw Exception('Failed to decode or print demo bytes: $e');
+      throw Exception('Failed to decode or print bill bytes: $e');
     }
   }
 
   Future<void> printUniversalBytesRaw(
-    UniversalPrintModel universalPrintModel,
-  ) async {
-    final ip = universalPrintModel.printDetails?.printerIpAddress;
-    if (ip == null || !isConnected(ip)) {
+    UniversalPrintModel universalPrintModel, {
+    String? overrideIp,
+  }) async {
+    final ip =
+        overrideIp ?? universalPrintModel.printDetails?.printerIpAddress;
+
+    if (ip == null ||
+        (!PrinterService.isInbuilt(ip) &&
+            !PrinterService.isBluetooth(ip) &&
+            !isConnected(ip))) {
       throw Exception('Printer $ip not connected');
     }
+
     final base64Bytes = universalPrintModel.rawPrintData;
     if (base64Bytes == null || base64Bytes.isEmpty) {
       throw Exception('No raw bytes provided in saleInfo');
@@ -327,29 +350,31 @@ extension PrinterServiceBill on PrinterService {
 
     try {
       String normalized = base64Bytes.trim();
-
-      // Remove JSON escaped slashes
       normalized = normalized.replaceAll(r'\/', '/');
-
-      // Remove possible data URI prefix
       if (normalized.startsWith('data:')) {
         normalized = normalized.substring(normalized.indexOf(',') + 1);
       }
-
-      // Remove whitespace / newlines
       normalized = normalized.replaceAll(RegExp(r'\s+'), '');
-
-      // Fix missing base64 padding
       while (normalized.length % 4 != 0) {
         normalized += '=';
       }
 
       final bytes = base64Decode(normalized);
 
+      if (PrinterService.isInbuilt(ip)) {
+        await _sunmiPrinter.printRawBytes(Uint8List.fromList(bytes));
+        return;
+      }
+
+      if (PrinterService.isBluetooth(ip)) {
+        await _bluetoothPrinter.printRawBytes(Uint8List.fromList(bytes));
+        return;
+      }
+
       _sockets[ip]!.add(bytes);
       await _sockets[ip]!.flush();
     } catch (e) {
-      throw Exception('Failed to decode or print demo bytes: $e');
+      throw Exception('Failed to decode or print universal bytes: $e');
     }
   }
 }

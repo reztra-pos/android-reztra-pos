@@ -1,3 +1,6 @@
+# Sunmi AIDL printer service
+-keep class woyou.aidlservice.jiuiv5.** { *; }
+
 # Flutter wrapper
 -keep class io.flutter.app.** { *; }
 -keep class io.flutter.plugin.** { *; }

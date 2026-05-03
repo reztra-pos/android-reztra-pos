@@ -61,16 +61,34 @@ class WebViewerView extends GetView<WebViewerController> {
                         curve: Curves.easeInOut,
                         bottom: 32,
                         right: controller.showSettingsFab.value ? 24 : -80,
-                        child: FloatingActionButton(
-                          backgroundColor: const Color(0xFF8B5CF6),
-                          elevation: 4,
-                          onPressed: () {
-                            Get.toNamed(Routes.password);
-                          },
-                          child: const Icon(
-                            Icons.settings,
-                            color: Colors.white,
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FloatingActionButton(
+                              heroTag: "fabAdd",
+                              backgroundColor: const Color(0xFF8B5CF6),
+                              elevation: 4,
+                              onPressed: () =>
+                                  Get.toNamed(Routes.bluetoothPrinter),
+                              child: const Icon(
+                                Icons.print,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            FloatingActionButton(
+                              heroTag: "fabSettings",
+                              backgroundColor: const Color(0xFF8B5CF6),
+                              elevation: 4,
+                              onPressed: () {
+                                Get.toNamed(Routes.password);
+                              },
+                              child: const Icon(
+                                Icons.settings,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
                       );
                     }),

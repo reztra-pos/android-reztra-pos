@@ -2,9 +2,21 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:pos_web_view/app/services/printer_service_test.dart';
+import 'package:pos_web_view/app/services/storage_service.dart';
+import 'package:pos_web_view/app/services/sunmi_printer_service.dart';
+import 'package:pos_web_view/app/services/test_bytes.dart';
 
 class UnitTestController extends GetxController {
   final PrinterServiceTest _printerService = PrinterServiceTest();
+  final _sunmiPrinter = SunmiPrinterService();
+
+  final sunmiAvailable = false.obs;
+  final sunmiStatus = 'Not checked'.obs;
+  final sunmiConnecting = false.obs;
+
+  // Bluetooth device picker
+  final pairedDevices = <Map<String, String>>[].obs;
+  final selectedDevice = Rxn<Map<String, String>>();
 
   final ipAddressController = TextEditingController(text: '192.168.31.242');
   final portController = TextEditingController(text: '9100');
@@ -14,7 +26,7 @@ class UnitTestController extends GetxController {
   final isConnected = false.obs;
   final statusMessage = ''.obs;
 
-  final demoBytesController = TextEditingController();
+  final demoBytesController = TextEditingController(text: testBytes);
   // ─── Debug preview ────────────────────────────────────────────────────────
 
   /// In debug mode, renders [pngBytes] in a scrollable full-screen dialog
@@ -169,6 +181,85 @@ class UnitTestController extends GetxController {
     } catch (e) {
       statusMessage.value = 'Print Error: $e';
       Get.snackbar('Error', 'Failed to print: $e');
+    }
+  }
+
+  // ─── Sunmi inbuilt printer (Bluetooth SPP) ──────────────────────────────────
+
+  /// Loads all paired Bluetooth devices for the device picker.
+  Future<void> loadPairedDevices() async {
+    sunmiStatus.value = 'Loading paired devices...';
+    try {
+      final devices = await _sunmiPrinter.getPairedDevices();
+      pairedDevices.value = devices;
+      if (devices.isEmpty) {
+        sunmiStatus.value =
+            'No paired Bluetooth devices found.\nPair the inner printer in Android Settings first.';
+      } else {
+        sunmiStatus.value = 'Select the inner printer below, then tap Connect.';
+        // Auto-select any device whose name contains "inner"
+        final inner = devices.firstWhereOrNull(
+          (d) => (d['name'] ?? '').toLowerCase().contains('inner'),
+        );
+        if (inner != null) selectedDevice.value = inner;
+      }
+    } catch (e) {
+      sunmiStatus.value = 'Error loading devices: $e';
+    }
+  }
+
+  /// Connects to the currently [selectedDevice] via Bluetooth SPP.
+  Future<void> connectSunmi() async {
+    final device = selectedDevice.value;
+    if (device == null) {
+      Get.snackbar(
+        'Select device',
+        'Please select a printer from the list first.',
+      );
+      return;
+    }
+    sunmiConnecting.value = true;
+    sunmiStatus.value = "Connecting to ${device['name']}...";
+    try {
+      await _sunmiPrinter.connectBluetooth(device['address']!);
+      sunmiAvailable.value = true;
+      sunmiStatus.value = "Connected to ${device['name']}";
+      // Persist address so the app auto-connects on next launch
+      await Get.find<StorageService>().saveInbuiltPrinterAddress(device['address']!);
+    } catch (e) {
+      sunmiAvailable.value = false;
+      sunmiStatus.value = 'Connect failed: $e';
+      Get.snackbar('Error', 'Could not connect: $e');
+    } finally {
+      sunmiConnecting.value = false;
+    }
+  }
+
+  /// Disconnects the active Bluetooth printer connection.
+  Future<void> disconnectSunmi() async {
+    await _sunmiPrinter.disconnectBluetooth();
+    sunmiAvailable.value = false;
+    sunmiStatus.value = 'Disconnected';
+  }
+
+  Future<void> printSunmiTest() async {
+    if (!sunmiAvailable.value) {
+      Get.snackbar('Error', 'Printer not connected. Connect first.');
+      return;
+    }
+    final bytesStr = demoBytesController.text.trim();
+    try {
+      sunmiStatus.value = 'Printing via inbuilt...';
+      if (bytesStr.isNotEmpty) {
+        await _printerService.printDemoBytesViaInbuilt(bytesStr, _sunmiPrinter);
+      } else {
+        await _printerService.printTestPageViaInbuilt(_sunmiPrinter);
+      }
+      sunmiStatus.value = 'Print sent successfully';
+      Get.snackbar('Success', 'Print sent to inbuilt printer');
+    } catch (e) {
+      sunmiStatus.value = 'Print error: $e';
+      Get.snackbar('Error', '$e');
     }
   }
 

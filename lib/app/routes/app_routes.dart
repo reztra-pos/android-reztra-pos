@@ -9,6 +9,7 @@ abstract class Routes {
   static const urlSetup = _Paths.urlSetup;
   static const webViewer = _Paths.webViewer;
   static const unitTest = _Paths.unitTest;
+  static const bluetoothPrinter = _Paths.bluetoothPrinter;
 }
 
 abstract class _Paths {
@@ -19,4 +20,5 @@ abstract class _Paths {
   static const urlSetup = '/url-setup';
   static const webViewer = '/web-viewer';
   static const unitTest = '/unit-test';
+  static const bluetoothPrinter = '/bluetooth-printer';
 }

@@ -138,6 +138,7 @@ class KitchenItem {
   String? note;
   String? parentId;
   String? modifiersName;
+
   dynamic parentInfo;
   int? qty;
   ItemItem? item;

@@ -7,6 +7,7 @@ import 'package:pos_web_view/app/data/models/invoice_print_model.dart';
 import 'package:pos_web_view/app/data/models/kot_print_model.dart';
 import 'package:pos_web_view/app/data/models/bill_print_model.dart';
 import 'package:pos_web_view/app/modules/home/controllers/printer_controller.dart';
+import 'package:pos_web_view/app/services/bluetooth_printer_service.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
@@ -59,6 +60,29 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     Get.put(PrinterController(), permanent: true);
     _initWebView();
+    _autoConnectBluetoothPrinter();
+  }
+
+  /// Silently reconnects the saved Bluetooth printer on startup / resume.
+  /// Fire-and-forget — failures are logged but ignored so app startup is
+  /// never blocked. The watchdog inside [BluetoothPrinterService] takes over
+  /// after the first successful connect to keep the socket alive.
+  Future<void> _autoConnectBluetoothPrinter() async {
+    try {
+      final address = await storageService.getDefaultBluetoothPrinterAddress();
+      if (address == null || address.isEmpty) return;
+
+      final bt = BluetoothPrinterService();
+      if (await bt.isConnectedTo(address)) {
+        // Already up — kick the watchdog just in case it stalled.
+        await bt.ensureConnected();
+        return;
+      }
+      await bt.connectBluetooth(address);
+      log('Bluetooth printer auto-connected: $address');
+    } catch (e) {
+      log('Bluetooth printer auto-connect failed (non-fatal): $e');
+    }
   }
 
   void handleTwoFingerSwipe() {
@@ -76,8 +100,11 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && webViewController != null) {
-      _hardReloadWebView();
+    if (state == AppLifecycleState.resumed) {
+      // BT socket often drops while the app is backgrounded — reconnect
+      // immediately so the next print doesn't pay the connect latency.
+      _autoConnectBluetoothPrinter();
+      if (webViewController != null) _hardReloadWebView();
     }
   }
 
@@ -112,6 +139,7 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
           printerController.printKot(kotPrintModel);
           break;
         case 'invoice':
+          log("invoice: $payload");
           final invoicePrintModel = InvoicePrintModel.fromJson(payload);
           printerController.printerService.resolveLogoImage(
             invoicePrintModel.saleInfo?.invoiceLogo,
@@ -124,6 +152,7 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
           printerController.printInvoice(invoicePrintModel);
           break;
         case 'bill':
+          log("bill: $payload");
           final billPrintModel = BillPrintModel.fromJson(payload);
           printerController.printerService.resolveLogoImage(
             billPrintModel.saleInfo?.invoiceLogo,
@@ -152,7 +181,7 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
 
       if (kDebugMode) {
         // In debug mode, expire after 2 minutes
-        if (difference.inMinutes >= 2) {
+        if (difference.inDays >= 7) {
           isExpired = true;
           log("DEBUG: Default URL Expired (2 minutes passed).");
         }
@@ -235,7 +264,7 @@ class WebViewerController extends GetxController with WidgetsBindingObserver {
           onWebResourceError: (WebResourceError error) {
             Get.snackbar(
               "Connection Error",
-              "Failed to load page. Please check your internet connection.",
+              "Failed to load page.${error.description}",
               snackPosition: SnackPosition.BOTTOM,
               backgroundColor: Colors.redAccent,
               colorText: Colors.white,

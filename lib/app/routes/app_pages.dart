@@ -2,6 +2,8 @@ import 'package:get/get.dart';
 
 import '../modules/home/bindings/home_binding.dart';
 import '../modules/home/views/home_view.dart';
+import '../modules/bluetooth_printer/bindings/bluetooth_printer_binding.dart';
+import '../modules/bluetooth_printer/views/bluetooth_printer_setup_view.dart';
 import '../modules/password/bindings/password_binding.dart';
 import '../modules/password/views/password_view.dart';
 import '../modules/splash/bindings/splash_binding.dart';
@@ -50,6 +52,11 @@ class AppPages {
       name: _Paths.unitTest,
       page: () => const UnitTestView(),
       binding: UnitTestBinding(),
+    ),
+    GetPage(
+      name: _Paths.bluetoothPrinter,
+      page: () => const BluetoothPrinterSetupView(),
+      binding: BluetoothPrinterBinding(),
     ),
   ];
 }

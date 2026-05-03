@@ -15,6 +15,9 @@ import 'package:pos_web_view/app/data/models/invoice_print_model.dart';
 import 'package:pos_web_view/app/data/models/universal_print_model.dart';
 import '../data/models/kot_print_model.dart';
 
+import 'bluetooth_printer_service.dart';
+import 'sunmi_printer_service.dart';
+
 part 'printer_service_kot.dart';
 part 'printer_service_invoice.dart';
 part 'printer_service_bill.dart';
@@ -271,6 +274,23 @@ class PrinterService {
 
   final Map<String, Socket> _sockets = {};
   CapabilityProfile? _cachedProfile;
+  final _sunmiPrinter = SunmiPrinterService();
+  final _bluetoothPrinter = BluetoothPrinterService();
+
+  /// Returns true if [ip] targets the Sunmi inbuilt printer.
+  static bool isInbuilt(String? ip) => ip == 'inbuilt';
+
+  /// Returns true if [ip] uses the generic Bluetooth sentinel (`bt:MAC`).
+  static bool isBluetooth(String? ip) => ip != null && ip.startsWith('bt:');
+
+  /// Strips the `bt:` prefix to recover the raw MAC.
+  static String btAddressOf(String ip) => ip.substring(3);
+
+  Future<bool> isSunmiAvailable() => _sunmiPrinter.isAvailable();
+
+  /// Reconnects the Bluetooth SPP socket using a previously saved [address].
+  Future<void> reconnectInbuilt(String address) =>
+      _sunmiPrinter.connectBluetooth(address);
 
   bool isConnected(String ip) => _sockets.containsKey(ip);
 
@@ -402,6 +422,34 @@ class PrinterService {
     Future<Uint8List> Function() buildCanvas, {
     String? qrData,
   }) async {
+    // ── Inbuilt Sunmi printer path ──
+    if (isInbuilt(ip)) {
+      final available = await _sunmiPrinter.isAvailable();
+      if (!available) throw Exception('Sunmi inbuilt printer not available');
+      final pngBytes = await buildCanvas();
+      final profile = await _getProfile();
+      final bytes = await compute(
+        _generateEscPosBytes,
+        _EscPosPayload(pngBytes: pngBytes, profile: profile, qrData: qrData),
+      );
+      await _sunmiPrinter.printRawBytes(Uint8List.fromList(bytes));
+      return;
+    }
+
+    // ── Generic Bluetooth printer path ──
+    // Caller (controller) is responsible for ensuring connection beforehand.
+    if (isBluetooth(ip)) {
+      final pngBytes = await buildCanvas();
+      final profile = await _getProfile();
+      final bytes = await compute(
+        _generateEscPosBytes,
+        _EscPosPayload(pngBytes: pngBytes, profile: profile, qrData: qrData),
+      );
+      await _bluetoothPrinter.printRawBytes(Uint8List.fromList(bytes));
+      return;
+    }
+
+    // ── TCP/IP network printer path (unchanged) ──
     if (!isConnected(ip)) throw Exception('Printer $ip not connected');
     final pngBytes = await buildCanvas();
     final profile = await _getProfile();

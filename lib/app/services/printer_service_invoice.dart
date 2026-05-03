@@ -411,11 +411,19 @@ extension PrinterServiceInvoice on PrinterService {
   //   return _finalize(recorder, y);
   // }
 
-  Future<void> printInvoiceBytesRaw(InvoicePrintModel invoicePrintModel) async {
-    final ip = invoicePrintModel.printDetails?.printerIpAddress;
-    if (ip == null || !isConnected(ip)) {
+  Future<void> printInvoiceBytesRaw(
+    InvoicePrintModel invoicePrintModel, {
+    String? overrideIp,
+  }) async {
+    final ip = overrideIp ?? invoicePrintModel.printDetails?.printerIpAddress;
+
+    if (ip == null ||
+        (!PrinterService.isInbuilt(ip) &&
+            !PrinterService.isBluetooth(ip) &&
+            !isConnected(ip))) {
       throw Exception('Printer $ip not connected');
     }
+
     final base64Bytes = invoicePrintModel.rawSaleInfo;
     if (base64Bytes == null || base64Bytes.isEmpty) {
       throw Exception('No raw bytes provided in saleInfo');
@@ -423,29 +431,31 @@ extension PrinterServiceInvoice on PrinterService {
 
     try {
       String normalized = base64Bytes.trim();
-
-      // Remove JSON escaped slashes
       normalized = normalized.replaceAll(r'\/', '/');
-
-      // Remove possible data URI prefix
       if (normalized.startsWith('data:')) {
         normalized = normalized.substring(normalized.indexOf(',') + 1);
       }
-
-      // Remove whitespace / newlines
       normalized = normalized.replaceAll(RegExp(r'\s+'), '');
-
-      // Fix missing base64 padding
       while (normalized.length % 4 != 0) {
         normalized += '=';
       }
 
       final bytes = base64Decode(normalized);
 
+      if (PrinterService.isInbuilt(ip)) {
+        await _sunmiPrinter.printRawBytes(Uint8List.fromList(bytes));
+        return;
+      }
+
+      if (PrinterService.isBluetooth(ip)) {
+        await _bluetoothPrinter.printRawBytes(Uint8List.fromList(bytes));
+        return;
+      }
+
       _sockets[ip]!.add(bytes);
       await _sockets[ip]!.flush();
     } catch (e) {
-      throw Exception('Failed to decode or print demo bytes: $e');
+      throw Exception('Failed to decode or print invoice bytes: $e');
     }
   }
 }

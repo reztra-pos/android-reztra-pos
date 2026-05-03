@@ -116,10 +116,12 @@ class LocalServerService extends GetxService {
 
     switch (type) {
       case 'kot':
+        log("kot: $payload");
         final kotPrintModel = KotPrintModel.fromJson(payload);
         await printerController.printKot(kotPrintModel);
         break;
       case 'invoice':
+        log("invoice: $payload");
         final invoicePrintModel = InvoicePrintModel.fromJson(payload);
         // Resolve images beforehand
         // printerController.printerService.resolveLogoImage(
@@ -133,6 +135,7 @@ class LocalServerService extends GetxService {
         printerController.printInvoice(invoicePrintModel);
         break;
       case 'bill':
+        log("bill: $payload");
         final billPrintModel = BillPrintModel.fromJson(payload);
         // Resolve images beforehand
         // printerController.printerService.resolveLogoImage(

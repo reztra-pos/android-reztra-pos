@@ -138,6 +138,113 @@ class UnitTestView extends GetView<UnitTestController> {
                 ),
               );
             }),
+            const SizedBox(height: 40),
+            const Divider(),
+            const SizedBox(height: 20),
+            const Text(
+              'Sunmi Inbuilt Printer (Bluetooth)',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Obx(
+              () => Text(
+                controller.sunmiStatus.value,
+                style: TextStyle(
+                  color: controller.sunmiAvailable.value
+                      ? Colors.green
+                      : Colors.grey.shade700,
+                  fontWeight: FontWeight.w600,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+            const SizedBox(height: 16),
+            // Step 1 — Load paired devices
+            ElevatedButton.icon(
+              onPressed: controller.loadPairedDevices,
+              icon: const Icon(Icons.bluetooth_searching),
+              label: const Text('Load Paired Bluetooth Devices'),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                backgroundColor: Colors.teal,
+                foregroundColor: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Step 2 — Pick device
+            Obx(() {
+              final devices = controller.pairedDevices;
+              if (devices.isEmpty) return const SizedBox.shrink();
+              return Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  border: Border.all(color: Colors.grey),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: DropdownButton<Map<String, String>>(
+                  isExpanded: true,
+                  underline: const SizedBox.shrink(),
+                  hint: const Text('Select inner printer device'),
+                  value: controller.selectedDevice.value,
+                  items: devices.map((d) {
+                    return DropdownMenuItem(
+                      value: d,
+                      child: Text('${d['name']}  (${d['address']})'),
+                    );
+                  }).toList(),
+                  onChanged: (d) => controller.selectedDevice.value = d,
+                ),
+              );
+            }),
+            const SizedBox(height: 12),
+            // Step 3 — Connect / Disconnect
+            Obx(() {
+              final connected = controller.sunmiAvailable.value;
+              final loading = controller.sunmiConnecting.value;
+              return ElevatedButton.icon(
+                onPressed: loading
+                    ? null
+                    : (connected
+                        ? controller.disconnectSunmi
+                        : controller.connectSunmi),
+                icon: loading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(connected ? Icons.bluetooth_disabled : Icons.bluetooth_connected),
+                label: Text(
+                  loading
+                      ? 'Connecting...'
+                      : (connected ? 'Disconnect' : 'Connect'),
+                ),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  backgroundColor: connected ? Colors.red : Colors.indigo,
+                  foregroundColor: Colors.white,
+                ),
+              );
+            }),
+            const SizedBox(height: 12),
+            // Step 4 — Print test
+            Obx(() {
+              return ElevatedButton.icon(
+                onPressed: controller.sunmiAvailable.value
+                    ? controller.printSunmiTest
+                    : null,
+                icon: const Icon(Icons.print),
+                label: const Text('Print via Inbuilt (Base64 or Test Page)'),
+                style: ElevatedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  backgroundColor: Colors.deepPurple,
+                  foregroundColor: Colors.white,
+                ),
+              );
+            }),
           ],
         ),
       ),

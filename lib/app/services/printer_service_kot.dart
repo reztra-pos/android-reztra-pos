@@ -1,11 +1,19 @@
 part of 'printer_service.dart';
 
 extension PrinterServiceKot on PrinterService {
-  Future<void> printKotRaw(KotPrintModel kot, int kitchenIndex) async {
+  Future<void> printKotRaw(
+    KotPrintModel kot,
+    int kitchenIndex, {
+    String? overrideIp,
+  }) async {
     if (kot.kitchens == null || kot.kitchens!.length <= kitchenIndex) return;
     final kitchen = kot.kitchens![kitchenIndex];
-    final ip = kitchen.printerInfo?.ipAddress;
-    if (ip == null || !isConnected(ip)) {
+    final ip = overrideIp ?? kitchen.printerInfo?.ipAddress;
+
+    if (ip == null ||
+        (!PrinterService.isInbuilt(ip) &&
+            !PrinterService.isBluetooth(ip) &&
+            !isConnected(ip))) {
       throw Exception('Printer $ip not connected');
     }
 
@@ -125,7 +133,7 @@ extension PrinterServiceKot on PrinterService {
           (item.modifiersName as String).isNotEmpty) {
         y += _paint(
           canvas,
-          '  Modifiers: ${item.modifiersName}',
+          'Modifiers: ${item.modifiersName}',
           y: y,
           fs: _fsSm,
           align: TextAlign.left,
@@ -134,7 +142,7 @@ extension PrinterServiceKot on PrinterService {
       if (item.note != null && (item.note as String).isNotEmpty) {
         y += _paint(
           canvas,
-          '  Note: ${item.note}',
+          'Note: ${item.note}',
           y: y,
           fs: _fsSm,
           align: TextAlign.left,

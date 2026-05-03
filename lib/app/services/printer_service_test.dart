@@ -5,6 +5,7 @@ import 'package:esc_pos_utils_plus/esc_pos_utils_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
+import 'package:pos_web_view/app/services/sunmi_printer_service.dart';
 
 class PrinterServiceTest {
   Socket? _socket;
@@ -458,6 +459,59 @@ class PrinterServiceTest {
     final uiImage = await picture.toImage(width.toInt(), y.toInt());
     final byteData = await uiImage.toByteData(format: ui.ImageByteFormat.png);
     return byteData!.buffer.asUint8List();
+  }
+
+  // ─── Sunmi inbuilt printer helpers ──────────────────────────────────────────
+
+  /// Decodes [base64Bytes] and sends them to the Sunmi inbuilt printer.
+  Future<void> printDemoBytesViaInbuilt(
+    String base64Bytes,
+    SunmiPrinterService sunmiPrinter,
+  ) async {
+    String normalized = base64Bytes.trim();
+    normalized = normalized.replaceAll(r'\/', '/');
+    if (normalized.startsWith('data:')) {
+      normalized = normalized.substring(normalized.indexOf(',') + 1);
+    }
+    normalized = normalized.replaceAll(RegExp(r'\s+'), '');
+    while (normalized.length % 4 != 0) {
+      normalized += '=';
+    }
+    final bytes = base64Decode(normalized);
+    await sunmiPrinter.printRawBytes(Uint8List.fromList(bytes));
+  }
+
+  /// Generates a simple ESC/POS test page and sends it to the Sunmi inbuilt printer.
+  Future<void> printTestPageViaInbuilt(SunmiPrinterService sunmiPrinter) async {
+    final profile = await CapabilityProfile.load();
+    final generator = Generator(PaperSize.mm80, profile);
+    List<int> bytes = [];
+
+    bytes += generator.reset();
+    bytes += generator.text(
+      'SUNMI INBUILT PRINTER TEST',
+      styles: const PosStyles(
+        align: PosAlign.center,
+        bold: true,
+        width: PosTextSize.size2,
+        height: PosTextSize.size2,
+      ),
+    );
+    bytes += generator.feed(1);
+    bytes += generator.hr();
+    bytes += generator.text(
+      'Inbuilt printer is working!',
+      styles: const PosStyles(align: PosAlign.center),
+    );
+    bytes += generator.feed(1);
+    bytes += generator.text(
+      'Model: Sunmi T2',
+      styles: const PosStyles(align: PosAlign.center),
+    );
+    bytes += generator.feed(2);
+    bytes += generator.cut();
+
+    await sunmiPrinter.printRawBytes(Uint8List.fromList(bytes));
   }
 
   // ─── Arabic Test (CP864 — for codepage diagnostics only) ─────────────────

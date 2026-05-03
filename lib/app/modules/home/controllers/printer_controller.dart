@@ -3,10 +3,13 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:pos_web_view/app/services/bluetooth_printer_service.dart';
+import 'package:pos_web_view/app/services/storage_service.dart';
 import 'package:pos_web_view/app/data/models/bill_print_model.dart';
 import 'package:pos_web_view/app/data/models/invoice_print_model.dart';
 import 'package:pos_web_view/app/data/models/kot_print_model.dart';
 import 'package:pos_web_view/app/data/models/universal_print_model.dart';
+import 'package:pos_web_view/app/modules/bluetooth_printer/widgets/bluetooth_picker_dialog.dart';
 import '../../../services/printer_service.dart';
 
 class PrinterController extends GetxController {
@@ -58,8 +61,35 @@ class PrinterController extends GetxController {
   // ─── Connection helpers ───────────────────────────────────────────────────
 
   /// Connects to [ip]:[portStr] only if the socket is not already open.
-  /// Updates [ipAddress], [port], and [isConnected] accordingly.
+  /// For the Sunmi inbuilt printer (ip == 'inbuilt'), skips TCP entirely
+  /// and checks whether the AIDL service is bound instead.
   Future<bool> _connectIfNeeded(String ip, String portStr) async {
+    // ── Inbuilt Sunmi printer — no TCP socket ──
+    if (PrinterService.isInbuilt(ip)) {
+      bool available = await printerService.isSunmiAvailable();
+
+      // BT socket may have dropped (screen-off, distance) — try to reconnect
+      if (!available) {
+        final savedAddress = await Get.find<StorageService>()
+            .getInbuiltPrinterAddress();
+        if (savedAddress != null && savedAddress.isNotEmpty) {
+          try {
+            await printerService.reconnectInbuilt(savedAddress);
+            available = true;
+          } catch (_) {
+            available = false;
+          }
+        }
+      }
+
+      isConnected.value = available;
+      statusMessage.value = available
+          ? 'Inbuilt printer ready'
+          : 'Inbuilt printer not available';
+      return available;
+    }
+
+    // ── TCP/IP network printer — existing path unchanged ──
     ipAddress.value = ip;
     port.value = portStr;
 
@@ -109,6 +139,52 @@ class PrinterController extends GetxController {
     );
   }
 
+  // ─── IP resolution ───────────────────────────────────────────────────────
+  // Falls back to the inbuilt printer when the JSON omits a network address.
+
+  static String _ip(String? jsonIp) => jsonIp ?? 'inbuilt';
+
+  static String _port(String? jsonPort) => jsonPort ?? '0';
+
+  // ─── Bluetooth resolution ────────────────────────────────────────────────
+
+  /// Ensures a Bluetooth printer is connected, using the single saved default
+  /// address (set via the manual BT setup screen or the picker). On silent
+  /// connect failure — or when no address is saved yet — opens a modal picker
+  /// so the user can choose a system-paired device; the chosen MAC is then
+  /// persisted as the new default.
+  ///
+  /// Returns the connected MAC, or `null` if the user canceled.
+  Future<String?> _ensureBluetoothConnected() async {
+    final bt = BluetoothPrinterService();
+    final storage = Get.find<StorageService>();
+
+    final saved = await storage.getDefaultBluetoothPrinterAddress();
+
+    if (saved != null && saved.isNotEmpty) {
+      if (await bt.isConnectedTo(saved)) return saved;
+      try {
+        await bt.connectBluetooth(saved);
+        return saved;
+      } catch (_) {
+        // Fall through to picker
+      }
+    }
+
+    // Show modal picker — user selects a paired device, dialog connects.
+    final picked = await Get.dialog<String>(
+      BluetoothPickerDialog(
+        expectedAddress: saved,
+        title: 'Connect Bluetooth Printer',
+      ),
+      barrierDismissible: false,
+    );
+    if (picked == null || picked.isEmpty) return null;
+
+    await storage.saveDefaultBluetoothPrinterAddress(picked);
+    return picked;
+  }
+
   // ─── KOT ─────────────────────────────────────────────────────────────────
 
   Future<void> printKot(KotPrintModel kotPrintModel) async {
@@ -120,52 +196,79 @@ class PrinterController extends GetxController {
       return;
     }
 
+    // // ── Debug: render PNG preview for each kitchen ──
+    // if (kDebugMode) {
+    //   for (int i = 0; i < kotPrintModel.kitchens!.length; i++) {
+    //     try {
+    //       final png = await printerService.buildKotPreview(kotPrintModel, i);
+    //       final kitchenName =
+    //           kotPrintModel.kitchens![i].kitchenName ?? 'Kitchen ${i + 1}';
+    //       _showReceiptPreview(png, 'KOT — $kitchenName');
+    //     } catch (e) {
+    //       debugPrint('KOT Preview Error: $e');
+    //     }
+    //   }
+    //   return;
+    // }
+
+    // ── Per-kitchen routing: bluetooth | network ──
     for (int i = 0; i < kotPrintModel.kitchens!.length; i++) {
       final kitchen = kotPrintModel.kitchens![i];
+      final info = kitchen.printerInfo;
 
-      if (kitchen.printerInfo?.ipAddress != null &&
-          kitchen.printerInfo?.port != null) {
-        final stopwatch = Stopwatch()..start();
-        // ── Debug: render PNG and show preview dialog ──
-        if (kDebugMode) {
-          try {
-            final png = await printerService.buildKotPreview(kotPrintModel, i);
-            _showReceiptPreview(png, 'KOT — ${kitchen.kitchenName ?? ''}');
-          } catch (e) {
-            debugPrint('Preview Error: $e');
-          }
-          debugPrint(
-            'KOT Preview Time (${kitchen.kitchenName}): ${stopwatch.elapsedMilliseconds / 1000}s',
-          );
-          continue; // skip actual print for every kitchen in debug
-        }
-
-        // ── Release: connect and print ──
-        final kitchenIp = kitchen.printerInfo!.ipAddress!;
-        final kitchenPort = kitchen.printerInfo!.port!;
-
-        final connected = await _connectIfNeeded(kitchenIp, kitchenPort);
-        if (!connected) {
+      // ── Bluetooth kitchen ──
+      if (info?.type == 'bluetooth') {
+        final mac = await _ensureBluetoothConnected();
+        if (mac == null) {
+          statusMessage.value =
+              'Bluetooth printer not connected for ${kitchen.kitchenName}';
           continue;
         }
 
         try {
           statusMessage.value = 'Printing KOT for ${kitchen.kitchenName}...';
-          await printerService.printKotRaw(kotPrintModel, i);
-          statusMessage.value =
-              'KOT print command sent for ${kitchen.kitchenName}';
-          await Future.delayed(const Duration(milliseconds: 500));
-          debugPrint(
-            'KOT Print Time (${kitchen.kitchenName}): ${stopwatch.elapsedMilliseconds / 1000}s',
+          await printerService.printKotRaw(
+            kotPrintModel,
+            i,
+            overrideIp: 'bt:$mac',
           );
+          statusMessage.value = 'KOT sent for ${kitchen.kitchenName}';
+          await Future.delayed(const Duration(milliseconds: 400));
         } catch (e) {
           statusMessage.value =
               'KOT Print Error for ${kitchen.kitchenName}: $e';
         }
-      } else {
+        continue;
+      }
+
+      // ── Network kitchen ──
+      if (info?.ipAddress == null || info?.port == null) {
         debugPrint(
           'Kitchen ${kitchen.kitchenName} has missing printer info and was skipped.',
         );
+        continue;
+      }
+
+      final stopwatch = Stopwatch()..start();
+      final kitchenIp = info!.ipAddress!;
+      final kitchenPort = info.port!;
+
+      final connected = await _connectIfNeeded(kitchenIp, kitchenPort);
+      if (!connected) continue;
+
+      try {
+        statusMessage.value = 'Printing KOT for ${kitchen.kitchenName}...';
+        await printerService.printKotRaw(kotPrintModel, i);
+        statusMessage.value =
+            'KOT print command sent for ${kitchen.kitchenName}';
+        await Future.delayed(const Duration(milliseconds: 500));
+        debugPrint(
+          'KOT Print Time (${kitchen.kitchenName}): ${stopwatch.elapsedMilliseconds / 1000}s',
+        );
+      } catch (e) {
+        statusMessage.value = 'KOT Print Error for ${kitchen.kitchenName}: $e';
+      } finally {
+        await printerService.disconnect(kitchenIp);
       }
     }
   }
@@ -178,38 +281,38 @@ class PrinterController extends GetxController {
 
   Future<void> _executePrintInvoice(InvoicePrintModel invoicePrintModel) async {
     final stopwatch = Stopwatch()..start();
-    // ── Debug: render PNG and show preview dialog ──
-    // if (kDebugMode) {
-    //   try {
-    //     final png = await printerService.buildInvoicePreview(invoicePrintModel);
-    //     _showReceiptPreview(png, 'Invoice');
-    //   } catch (e) {
-    //     Get.snackbar('Preview Error', '$e');
-    //   }
-    //   debugPrint(
-    //     'Invoice Preview Time: ${stopwatch.elapsedMilliseconds / 1000}s',
-    //   );
-    //   return;
-    // }
 
-    // ── Release: connect and print ──
-    final ip = invoicePrintModel.printDetails!.printerIpAddress!;
-    final portStr = invoicePrintModel.printDetails!.printerPort!;
-
-    final connected = await _connectIfNeeded(ip, portStr);
-    if (!connected) {
+    // ── Bluetooth path ──
+    if (invoicePrintModel.printDetails?.type == 'bluetooth') {
+      final mac = await _ensureBluetoothConnected();
+      if (mac == null) {
+        statusMessage.value = 'Bluetooth printer not connected';
+        return;
+      }
+      try {
+        statusMessage.value = 'Printing invoice...';
+        await printerService.printInvoiceBytesRaw(
+          invoicePrintModel,
+          overrideIp: 'bt:$mac',
+        );
+        statusMessage.value = 'Invoice print command sent';
+        debugPrint(
+          'Invoice Print Time: ${stopwatch.elapsedMilliseconds / 1000}s',
+        );
+      } catch (e) {
+        statusMessage.value = 'Invoice Print Error: $e';
+      }
       return;
     }
 
-    // Prewarm logo cache in background while we set up ESC/POS — fire-and-forget
-    // final logoUrl = invoicePrintModel.saleInfo?.invoiceLogo;
-    // if (logoUrl != null && logoUrl.isNotEmpty) {
-    //   unawaited(printerService.prewarmLogoCache(logoUrl));
-    // }
+    final ip = _ip(invoicePrintModel.printDetails?.printerIpAddress);
+    final portStr = _port(invoicePrintModel.printDetails?.printerPort);
+
+    final connected = await _connectIfNeeded(ip, portStr);
+    if (!connected) return;
 
     try {
       statusMessage.value = 'Printing invoice...';
-      // await printerService.printInvoiceRaw(invoicePrintModel);
       await printerService.printInvoiceBytesRaw(invoicePrintModel);
       statusMessage.value = 'Invoice print command sent';
       debugPrint(
@@ -217,6 +320,8 @@ class PrinterController extends GetxController {
       );
     } catch (e) {
       statusMessage.value = 'Invoice Print Error: $e';
+    } finally {
+      await printerService.disconnect(ip);
     }
   }
 
@@ -228,7 +333,7 @@ class PrinterController extends GetxController {
 
   Future<void> _executePrintBill(BillPrintModel billPrintModel) async {
     final stopwatch = Stopwatch()..start();
-    // ── Debug: render PNG and show preview dialog ──
+    // ── Debug: render PNG preview ──
     if (kDebugMode) {
       try {
         final png = await printerService.buildBillPreview(billPrintModel);
@@ -240,33 +345,46 @@ class PrinterController extends GetxController {
       return;
     }
 
-    // ── Release: connect and print ──
-    final ip = billPrintModel.printDetails!.printerIpAddress!;
-    final portStr = billPrintModel.printDetails!.printerPort!;
-
-    final connected = await _connectIfNeeded(ip, portStr);
-    if (!connected) {
+    // ── Bluetooth path ──
+    if (billPrintModel.printDetails?.type == 'bluetooth') {
+      final mac = await _ensureBluetoothConnected();
+      if (mac == null) {
+        statusMessage.value = 'Bluetooth printer not connected';
+        return;
+      }
+      try {
+        statusMessage.value = 'Printing bill...';
+        await printerService.printBillBytesRaw(
+          billPrintModel,
+          overrideIp: 'bt:$mac',
+        );
+        statusMessage.value = 'Bill print command sent';
+        debugPrint('Bill Print Time: ${stopwatch.elapsedMilliseconds / 1000}s');
+      } catch (e) {
+        statusMessage.value = 'Bill Print Error: $e';
+      }
       return;
     }
 
-    // Prewarm logo cache in background while we set up ESC/POS — fire-and-forget
-    // final logoUrl = billPrintModel.saleInfo?.invoiceLogo;
-    // if (logoUrl != null && logoUrl.isNotEmpty) {
-    //   unawaited(printerService.prewarmLogoCache(logoUrl));
-    // }
+    final ip = _ip(billPrintModel.printDetails?.printerIpAddress);
+    final portStr = _port(billPrintModel.printDetails?.printerPort);
+
+    final connected = await _connectIfNeeded(ip, portStr);
+    if (!connected) return;
 
     try {
       statusMessage.value = 'Printing bill...';
-      // await printerService.printBillRaw(billPrintModel);
       await printerService.printBillBytesRaw(billPrintModel);
       statusMessage.value = 'Bill print command sent';
       debugPrint('Bill Print Time: ${stopwatch.elapsedMilliseconds / 1000}s');
     } catch (e) {
       statusMessage.value = 'Bill Print Error: $e';
+    } finally {
+      await printerService.disconnect(ip);
     }
   }
 
-  /// ─── Universal ──────────────────────────────────────────────────────────────
+  // ─── Universal ────────────────────────────────────────────────────────────
 
   void printUniversal(UniversalPrintModel universalPrintModel) async {
     await _executePrintUniversal(universalPrintModel);
@@ -275,38 +393,40 @@ class PrinterController extends GetxController {
   Future<void> _executePrintUniversal(
     UniversalPrintModel universalPrintModel,
   ) async {
-    // ── Debug: render PNG and show preview dialog ──
-    // if (kDebugMode) {
-    //   try {
-
-    //   } catch (e) {
-    //     debugPrint('Preview Error: $e');
-    //   }
-    //   return;
-    // }
-
-    // ── Release: connect and print ──
-    final ip = universalPrintModel.printDetails!.printerIpAddress!;
-    final portStr = universalPrintModel.printDetails!.printerPort!;
-
-    final connected = await _connectIfNeeded(ip, portStr);
-    if (!connected) {
+    // ── Bluetooth path ──
+    if (universalPrintModel.printDetails?.type == 'bluetooth') {
+      final mac = await _ensureBluetoothConnected();
+      if (mac == null) {
+        statusMessage.value = 'Bluetooth printer not connected';
+        return;
+      }
+      try {
+        statusMessage.value = 'Printing...';
+        await printerService.printUniversalBytesRaw(
+          universalPrintModel,
+          overrideIp: 'bt:$mac',
+        );
+        statusMessage.value = 'Print command sent';
+      } catch (e) {
+        statusMessage.value = 'Print Error: $e';
+      }
       return;
     }
 
-    // Prewarm logo cache in background while we set up ESC/POS — fire-and-forget
-    // final logoUrl = billPrintModel.saleInfo?.invoiceLogo;
-    // if (logoUrl != null && logoUrl.isNotEmpty) {
-    //   unawaited(printerService.prewarmLogoCache(logoUrl));
-    // }
+    final ip = _ip(universalPrintModel.printDetails?.printerIpAddress);
+    final portStr = _port(universalPrintModel.printDetails?.printerPort);
+
+    final connected = await _connectIfNeeded(ip, portStr);
+    if (!connected) return;
 
     try {
-      statusMessage.value = 'Printing ...';
-      // await printerService.printBillRaw(billPrintModel);
+      statusMessage.value = 'Printing...';
       await printerService.printUniversalBytesRaw(universalPrintModel);
       statusMessage.value = 'Print command sent';
     } catch (e) {
       statusMessage.value = 'Print Error: $e';
+    } finally {
+      await printerService.disconnect(ip);
     }
   }
 }
